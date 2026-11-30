@@ -1,0 +1,7 @@
+host,port,protocol,verdict,summary,pq_supported,delivered_pq_kex,auth_pq,mixed_selected_group,pq_only_selected_group
+127.0.0.1,18445,tls,classical-only,no post-quantum key exchange support observed,False,False,False,x25519,
+127.0.0.1,18446,tls,delivered-post-quantum,post-quantum key exchange and post-quantum authentication delivered,True,True,True,X25519MLKEM768,X25519MLKEM768
+127.0.0.1,18447,tls,delivered-hybrid-key-exchange,"post-quantum key exchange delivered (X25519MLKEM768), authentication is classical",True,True,False,X25519MLKEM768,X25519MLKEM768
+127.0.0.1,18448,tls,delivered-hybrid-key-exchange,"post-quantum key exchange delivered (X25519MLKEM768), authentication is classical",True,True,False,X25519MLKEM768,X25519MLKEM768
+127.0.0.1,18449,tls,silent-fallback,supports post-quantum key exchange but selected x25519 for the mixed offer,True,False,False,x25519,X25519MLKEM768
+127.0.0.1,18450,tls,delivered-hybrid-key-exchange,"post-quantum key exchange delivered (X25519MLKEM768), authentication is classical",True,True,False,X25519MLKEM768,X25519MLKEM768

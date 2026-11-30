@@ -1,0 +1,568 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage[bookmarks=false]{hyperref}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{url}
+
+\hypersetup{colorlinks=true, linkcolor=black, citecolor=black, urlcolor=black, pdfauthor={Muhammad Osama Asghar}, pdftitle={What TLS and SSH Servers Actually Negotiate: Measuring Post-Quantum Protection on the Wire}}
+\setlength{\emergencystretch}{3em}
+
+\title{What TLS and SSH Servers Actually Negotiate:\\ Measuring Post-Quantum Protection on the Wire}
+\author{Muhammad Osama Asghar}
+\date{30 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Post-quantum key exchange and signatures are standardised and shipping
+in major TLS and SSH stacks. Operators report support, scanners count
+support, and clients assume the protection follows. Support and
+delivery are different things. A server can advertise a post-quantum
+group, select a classical group for a client that offers both, and
+serve the connection with no error and no log entry. This paper defines
+delivered post-quantum protection as the key exchange group and the
+authentication algorithms a server selects on the wire, and describes
+a prober that measures exactly that. The prober sends a ClientHello
+offering X25519MLKEM768 alongside classical groups, a second
+ClientHello offering only the post-quantum group, and a full classical
+handshake to read the certificate chain. It applies the same idea to
+SSH by reading the server KEXINIT. We ran it against six controlled
+servers: a classical OpenSSL 3.0 server, a Go 1.27.4 server with a
+post-quantum certificate, three servers with classical certificates
+that deliver hybrid key exchange, and a server that prefers classical
+groups. The prober classified all six correctly, including a hybrid
+key exchange with classical authentication and a silent fallback. A parser-level test
+covers the remaining case, a post-quantum leaf certificate on a
+classical chain, using a synthetic certificate.
+\end{abstract}
+
+\section{Introduction}
+
+NIST standardised ML-KEM for key encapsulation and ML-DSA for
+signatures in August 2024~\cite{fips203,fips204}, with SLH-DSA as a
+second signature standard~\cite{fips205}. NIST IR 8547, finalised in
+October 2026, deprecates RSA and elliptic-curve cryptography after
+2030 and disallows it after 2035~\cite{ir8547}. The standards exist,
+the libraries ship, and the migration has started. Cloudflare and
+Google negotiate X25519MLKEM768 in TLS 1.3. OpenSSH 10.0 made
+mlkem768x25519-sha256 its default key exchange. The question this
+paper asks is narrower than adoption: when a client offers
+post-quantum key exchange, does the server take it?
+
+The distinction matters because the failure mode is silent. A
+deployment can enable a post-quantum group in configuration, pass its
+own tests, and still negotiate classical key exchange in production.
+Nothing in the handshake fails. The client gets a valid session, the
+server logs a normal connection, and the traffic stays exposed to
+harvest-now-decrypt-later collection. The operator sees post-quantum
+support in a dashboard. The wire says otherwise. Two recent papers
+document the shape of the problem. Chopra and Rathi show that a
+network function can advertise ML-KEM-768 and fall back to X25519,
+negotiate a hybrid key exchange but authenticate with ECDSA-P256, or
+present an ML-DSA leaf on a classical chain, while existing scanners
+stay unaware~\cite{pqcvalidator}. Han shows that no single peer can
+soundly gate delivered post-quantum protection, and that removing a
+hybrid key exchange starts the daemon, validates, passes tests, and
+serves clients, with nothing breaking~\cite{nothingbreaks}. Adoption
+surveys measure support, not delivery. Haque and coauthors measured
+post-quantum support across TLS and SSH at internet scale and found
+9.11\% of HTTPS origin servers and 45.2\% of SSH hosts supporting
+post-quantum key exchange~\cite{bitsight-tls,bitsight-ssh}. Support is
+what a host offers. Delivery is what a session uses. No published
+measurement separates the two.
+
+This paper makes three contributions. It defines delivered
+post-quantum protection for TLS 1.3 and SSH in terms of what the
+server selects on the wire, with named verdicts for the cases that
+matter in practice. It describes a prober that observes real
+handshakes, built from standard-library Python with no post-quantum
+dependency, so the measurement does not depend on the library being
+measured. It reports a controlled lab measurement in which the prober
+classified six servers correctly, and it defines a public measurement
+over 100 named services, which has not been run yet.
+
+\section{Related work}
+
+Chopra and Rathi built PQC Validator for cloud-native 5G core
+networks and showed that testssl.sh, sslyze, and Qualys are
+post-quantum unaware: they cannot tell whether a peer actually
+negotiates a post-quantum algorithm~\cite{pqcvalidator}. Their
+validator inspects configuration and negotiation inside a 5G core.
+Our prober works from outside, against any TLS 1.3 or SSH server, and
+needs no access to the target's configuration.
+
+Han argues that no single peer can soundly gate post-quantum
+delivery, because each peer sees only part of the negotiation and the
+tools that read the result discard it at the interface automation
+reads~\cite{nothingbreaks}. The paper's central example is a hybrid
+key exchange removed from configuration with no visible failure. Our
+work answers the measurement half of that argument: the delivered
+algorithm is observable on the wire, and a prober that records it
+gives the gate something to read.
+
+Haque and coauthors ran the two largest adoption surveys to date.
+Their TLS study probed 10,000 target IPs per protocol across seven
+protocols and found post-quantum support at 9.11\% of HTTPS origin
+servers~\cite{bitsight-tls}. Their SSH study covered 1.52 million
+hosts and found 45.2\% supporting post-quantum key
+exchange~\cite{bitsight-ssh}. Both studies measure what hosts offer.
+Neither asks what a server selects when a client offers both
+post-quantum and classical groups, which is the question that decides
+whether a session is protected. Our measurement is designed to
+complement those surveys rather than repeat them.
+
+Existing scanners sit on either side of this gap. testssl.sh and
+sslyze enumerate offered algorithms and certificate details but do
+not test selection under a mixed offer. ssh-audit reports the key
+exchange algorithms a server offers and flags weak ones, but does not
+report which algorithm a session would negotiate. None of them
+distinguishes advertised support from delivered protection, and none
+of them gates a deployment on the delivered result.
+
+A skilled operator can check one host by hand. OpenSSL 3.5's
+s\_client with -groups X25519MLKEM768 shows whether the
+post-quantum-only offer works, and a second run with ordinary groups,
+or a packet capture of the ServerHello, shows what a mixed offer
+gets. Comparing the two answers the same question for that host.
+That check is manual, per host, and it stops at key exchange: it
+does not read the certificate chain for authentication, it produces
+no verdict, no machine-readable record, and no gate a deployment
+pipeline can run. The prober automates that comparison, adds the
+authentication check, and repeats it across a host list.
+
+\section{Definitions}
+
+Advertised post-quantum support means a server accepts a
+post-quantum algorithm when it is the only option offered. The
+prober tests this with a ClientHello that offers only
+X25519MLKEM768. If the server selects it, support is advertised and
+real. If the server answers with a handshake failure alert, the
+server does not support the group, at least not for this client.
+
+Delivered post-quantum key exchange means the server selects a
+post-quantum group when the client offers post-quantum and classical
+groups together. The prober tests this with a mixed ClientHello that
+offers X25519MLKEM768 first, then X25519 and the classical elliptic
+curve groups. A server that supports the group but picks X25519 for
+the mixed offer is performing a silent fallback: it can do
+post-quantum key exchange and does not, for this session, and nothing
+in the handshake says so.
+
+Delivered post-quantum authentication is a separate property. Key
+exchange and authentication use different algorithms, and a session
+can have one without the other. The prober reads the leaf
+certificate's signature algorithm and public key algorithm, the
+signature algorithms of the rest of the chain, and the signature
+scheme of the CertificateVerify message. A session with a
+post-quantum key exchange and a classical certificate is a hybrid
+key exchange with classical authentication. It protects the session
+keys against a future quantum attacker but leaves authentication on
+classical algorithms. A post-quantum leaf certificate on a classical
+chain is the mirror case: the leaf key is post-quantum, but the chain
+that vouches for it is classical.
+
+For SSH, the same distinction applies to the KEXINIT exchange. The
+server lists the key exchange algorithms it supports, and the client
+and server negotiate by first match against the client's list. The
+prober offers mlkem768x25519-sha256 first and records which algorithm
+the negotiation would select, plus the host key algorithms the server
+offers.
+
+The threat model is harvest-now-decrypt-later. An attacker records
+encrypted traffic today and decrypts it when a cryptographically
+relevant quantum computer exists, or when a classical break in the
+negotiated algorithm appears. A session that negotiated classical key
+exchange is in scope for that attacker even if both endpoints support
+post-quantum algorithms. The prober does not test whether the
+post-quantum algorithms themselves are sound, and it does not test
+whether a server's configuration files mention them. It tests what
+the server selects.
+
+\section{Method}
+
+\subsection{TLS probing}
+
+The prober makes three TLS connections per host. The first sends a
+ClientHello with a mixed offer: X25519MLKEM768, X25519, secp256r1,
+secp384r1, and secp521r1, with a key share for each group, and reads
+the ServerHello. It records the selected group and closes the
+connection. The second sends a ClientHello offering only
+X25519MLKEM768 and reads the ServerHello or the alert that answers
+it. The third completes a classical TLS 1.3 handshake, using X25519,
+to read the certificate chain and the CertificateVerify message, then
+closes without sending application data.
+
+Two details of the mixed offer decide whether the probes work at
+all. The key share for X25519MLKEM768 must carry a genuinely
+generated ML-KEM-768 public key, 1184 bytes, followed by the 32-byte
+X25519 share. Servers validate the encapsulation key, and a random
+1184 bytes draws an illegal parameter alert. The prober embeds one
+genuinely generated ML-KEM-768 public key, produced once with a
+standard library, and reuses it for every probe. The matching
+private key was never stored and is not needed, because the prober
+reads the ServerHello and stops. It never decapsulates. The order
+inside the key share matters as well. For X25519MLKEM768 the ML-KEM
+encapsulation key comes first and the X25519 share second, per the
+hybrid key exchange draft~\cite{ecdhe-mlkem}. The reverse order
+draws an illegal parameter alert from servers that check.
+
+The prober also offers ML-DSA signature schemes in the ClientHello,
+0x0904, 0x0905, and 0x0906, so a server with a post-quantum
+certificate can select one. A server whose certificate needs ML-DSA
+answers a client that never offers it with a handshake failure, which
+would look like no post-quantum support. The certificate probe
+completes the handshake with a pure-Python TLS 1.3 client built on
+the standard library, including X25519, AES-GCM, and the TLS 1.3 key
+schedule, so the measurement does not depend on the local OpenSSL
+version. The lab machine runs OpenSSL 3.0.13, which rejects
+X25519MLKEM768 outright. The prober does not call it.
+
+A TLS alert in reply to the post-quantum-only offer is evidence, not
+a probe failure. Alert 40, handshake failure, means the server
+cannot or will not negotiate the group. The prober records the alert
+and treats the host as not supporting post-quantum key exchange. A
+connection error, a timeout, or a malformed reply is different: the
+prober records it as an error and the verdict is inconclusive, never
+classical-only.
+
+\subsection{Verdict rules}
+
+The verdict follows from the three probes. Delivered post-quantum
+means the mixed offer selected a post-quantum group and the
+authentication is post-quantum: a post-quantum leaf certificate and
+a post-quantum CertificateVerify scheme. Delivered hybrid key
+exchange means the mixed offer selected a post-quantum group and the
+authentication is classical. Silent fallback means the
+post-quantum-only offer selected a post-quantum group and the mixed
+offer selected a classical group. Classical-only means the
+post-quantum-only offer drew a handshake failure alert or selected a
+classical group. Inconclusive covers probe errors and inconsistent
+answers, such as a mixed offer that fails while the post-quantum-only
+offer succeeds.
+
+Three flags record partial cases. Hybrid key exchange with classical
+authentication marks a session whose keys are protected and whose
+authentication is not. Post-quantum leaf on a classical chain marks a
+leaf certificate whose key and signature algorithm are post-quantum
+while an issuer in the chain is classical. Post-quantum
+authentication marks a session where the leaf and the
+CertificateVerify scheme are both post-quantum.
+
+The prober does not validate certificate chains. It reports the
+algorithms the server presented, including the issuer and subject
+names and the validity dates, and leaves trust decisions to the
+operator. Chain validation answers a different question, whether the
+certificate should be trusted, and the prober answers whether the
+algorithms in use are post-quantum.
+
+\subsection{SSH probing}
+
+The SSH probe sends its own KEXINIT, offering the post-quantum key
+exchanges first (mlkem768x25519\-sha256, then
+sntrup761x25519\-sha256), followed by the classical algorithms, and
+reads the server KEXINIT. It applies the
+first-match rule from the SSH transport specification to compute the
+negotiated key exchange, and records the host key algorithms the
+server offers~\cite{rfc4253}. It stops after KEXINIT, sends no
+authentication attempt, and closes the connection. The verdicts
+mirror the TLS ones: delivered post-quantum when the negotiated key
+exchange is post-quantum, silent fallback when the server offers a
+post-quantum algorithm but the negotiation would select a classical
+one, classical-only when no post-quantum algorithm is offered.
+
+\subsection{Gate mode and output}
+
+The prober prints a human-readable verdict per host and can also
+write machine-readable JSON and CSV. A gate mode takes a requirement,
+post-quantum key exchange or full post-quantum protection, and exits
+0 when the requirement is met, 1 when it is not, and 2 on probe or
+usage errors. A scan mode reads a list of hosts, one per line, and
+probes each in turn with a short delay between hosts. The tool is
+standard-library Python and runs on Python 3.8 and later with no
+installation step.
+
+\section{Implementation and availability}
+
+The prober is published as the Delivered Post-Quantum Verifier at
+\url{https://github.com/ozayyyy/pq-verifier}. It is standard-library
+Python, version 0.1.0, and runs with no installation step on Python
+3.8 and later. The repository holds the prober, its test suite, and the
+lab results. The paper source is in the
+same repository, so a reader can go from the paper to the code that
+produced its numbers.
+
+A single host is probed with one command. The output below is the
+classical server from the lab measurement.
+
+\begin{verbatim}
+$ python3 delivered_pq_verifier.py tls 127.0.0.1 --port 18445
+Host: 127.0.0.1:18445
+Verdict: classical-only
+Summary: no post-quantum key exchange support observed
+Mixed offer selected group: x25519
+Post-quantum-only offer selected group: None
+Post-quantum supported: False
+Delivered post-quantum key exchange: False
+\end{verbatim}
+
+The same command with \verb|--json| writes the full result as
+JSON, for a pipeline to read. Scan mode reads a host list and
+probes each host in turn.
+
+\begin{verbatim}
+$ python3 delivered_pq_verifier.py scan hosts.txt --json-out results.json
+$ python3 delivered_pq_verifier.py tls example.com --gate --require pq-kex
+\end{verbatim}
+
+Gate mode exits 0 when the requirement is met, 1 when it is not,
+and 2 on a probe error, so a deployment pipeline can fail a build
+that stops delivering post-quantum key exchange.
+
+\section{Measurement}
+
+\subsection{Lab measurement}
+
+We ran the prober against six controlled servers on one machine on
+30 November 2026, using the tool's own scan mode. The servers were a
+classical OpenSSL 3.0 s\_server with a self-signed RSA certificate, a
+Go 1.27.4 server with a self-signed ML-DSA-65 certificate, two Go
+1.27.4 servers with self-signed ECDSA P-256 certificates, a minimal
+TLS 1.3 server written for this test that prefers classical groups,
+and an OpenSSL 3.5.4 s\_server with a self-signed RSA certificate.
+All six listened on loopback. Table~1 shows the results.
+
+\begin{table}[h]
+\centering
+\small
+\caption{Lab measurement, 30 November 2026. Six controlled servers.}
+\label{tab:lab}
+\begin{tabularx}{\textwidth}{@{}p{2.6cm}p{3.5cm}p{3.5cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Server & Mixed offer & Post-quantum-only offer & Verdict \\
+\midrule
+OpenSSL 3.0, RSA cert & x25519 & alert 40 & classical-only \\
+Go 1.27.4, ML-DSA-65 cert & X25519MLKEM768 & X25519MLKEM768 & delivered-post-quantum \\
+Go 1.27.4, ECDSA cert & X25519MLKEM768 & X25519MLKEM768 & delivered-hybrid-key-exchange \\
+Go 1.27.4, ECDSA cert, X25519 listed first & X25519MLKEM768 & X25519MLKEM768 & delivered-hybrid-key-exchange \\
+Minimal server, RSA cert, X25519 preferred & x25519 & X25519MLKEM768 & silent-fallback \\
+OpenSSL 3.5.4, RSA cert & X25519MLKEM768 & X25519MLKEM768 & delivered-hybrid-key-exchange \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The classical server behaved as expected: the mixed offer selected
+x25519, the post-quantum-only offer drew alert 40, the certificate
+parsed as sha256WithRSAEncryption, and the CertificateVerify scheme
+was rsa\_pss\_rsae\_sha256. The prober classified it classical-only,
+and the post-quantum key exchange gate failed, as it should.
+
+The Go server with the ML-DSA-65 certificate selected
+X25519MLKEM768 for both offers, presented a certificate whose
+signature algorithm and public key algorithm are both ML-DSA-65, and
+signed CertificateVerify with ML-DSA-65. The prober classified it
+delivered post-quantum, and the full post-quantum gate passed. This
+is the only server in the set where both halves of the session are
+post-quantum.
+
+The two Go servers with ECDSA certificates selected X25519MLKEM768
+for both offers and presented ECDSA certificates. The prober
+classified both as delivered hybrid key exchange with the hybrid key
+exchange with classical authentication flag, the post-quantum key
+exchange gate passed, and the full post-quantum gate failed. The
+OpenSSL 3.5.4 server with an RSA certificate behaved the same way: it
+selected X25519MLKEM768 for both offers, and the prober classified it
+delivered hybrid key exchange with Finished verified.
+
+The second Go server was configured to prefer classical groups, with
+X25519 listed first in its curve preferences. The preference had no
+effect: Go's TLS server treats its curve preferences as a set of
+supported groups and selects by the client's offered order, so it
+still selected X25519MLKEM768. OpenSSL 3.5.4 behaves the same way:
+s\_server started with -groups X25519:X25519MLKEM768 still negotiates
+X25519MLKEM768 for a client that offers it first, which we confirmed
+with the stock s\_client. That is a finding in its own right. With
+the two stacks tested, a server operator cannot make a server prefer
+classical key exchange over a client's post-quantum offer by
+reordering groups. The silent-fallback case was therefore
+demonstrated with a minimal TLS 1.3 server written for this test,
+which selects groups by server preference order, X25519 first and
+X25519MLKEM768 second. It selected x25519 for the mixed offer and
+X25519MLKEM768 for the post-quantum-only offer, completed the
+classical handshake with an RSA certificate, and the prober
+classified it silent fallback with Finished verified. The server
+answers group selection and completes classical handshakes with the
+same pure-Python cryptography as the prober. For a post-quantum
+selection it sends the ServerHello and stops, since completing that
+handshake would need ML-KEM. The unit tests also cover the
+post-quantum leaf on a classical chain case with a synthetic
+certificate, made by replacing the signature algorithm OID in a real
+RSA certificate with the ML-DSA-65 OID.
+
+No SSH lab measurement is included. The SSH probe is covered by a unit test against
+a fake server in the same process, which negotiates
+mlkem768x25519-sha256 and is classified delivered post-quantum.
+
+\subsection{Public measurement}
+
+The public measurement is defined and ready to run, but it has not
+been run yet, so no public numbers are published here.
+The paper's claim is the method and the lab demonstration, not a
+census.
+
+\subsection{Ethics}
+
+The probes send a ClientHello and, for the certificate probe,
+complete a TLS handshake and close without sending application data.
+That is the same traffic a browser sends when loading a page, minus
+the page load. The scan rate is one host per quarter of a second with
+one connection per probe, far below ordinary browsing load. The SSH
+probe sends one KEXINIT and closes before authentication. No logins
+are attempted, no credentials are used, and no application requests
+are made.
+
+\section{Limitations}
+
+The lab sample is six servers, all controlled, all on loopback, all
+self-signed. It demonstrates that the prober classifies the cases it
+claims to classify. It says nothing about how common each case is in
+the wild. That question waits on the public measurement.
+
+The prober observes selection, not a completed post-quantum session.
+For the group probes it reads the ServerHello and closes. It never
+encapsulates to the server's ML-KEM key or decapsulates anything.
+A server could select a post-quantum group and then fail the
+handshake, and the group probes would not catch it. The certificate
+probe completes a classical handshake, so a server that cannot finish
+a handshake at all is caught there, but a server that selects
+post-quantum key exchange and then fails is not. Closing that gap
+needs a real ML-KEM implementation in the prober, which is future
+work.
+
+The silent-fallback demonstration uses a minimal server written for
+this test, not a production stack, because the two production stacks
+in the lab follow client group order and cannot express a classical
+preference. A deployment that falls back silently in production
+would do so through a stack that follows server preference order or
+through an intermediary that changes the offer, and the prober reads
+the result the same way in either case. The verdict rule is also
+tested at the parser level.
+
+Background claims in this paper that come from the earlier survey of
+the field were checked against a search index in November 2026 and
+not live-verified in a browser session. That includes the state of
+individual tools and the dates of some deployments. The four papers
+cited as the core related work were checked against their
+abstract pages, and the codepoints and key-share order were checked
+against the hybrid key exchange draft and the Go source. Where a
+claim rests on the index rather than on a page we read, we say so
+here rather than in a footnote the reader might miss.
+
+The prober sees what its own socket sees. A middlebox that alters
+ClientHello offers or ServerHello answers between the prober and the
+server would change the result, and the prober cannot tell a
+middlebox's answer from the server's. That is the same limit any
+external prober has.
+
+\section{Reproducibility}
+
+The tool is standard-library Python, version 0.1.0, and runs with no
+installation step. The lab measurement used Python 3.12.3, Go 1.27.4
+for the Go test servers, system OpenSSL 3.0.13 for the classical
+server, OpenSSL 3.5.4 built from source for one server, and the
+minimal preference-order server described above. The test suite has
+30 tests and passes in full, covering the
+cryptographic primitives against published vectors, the parsers
+against synthetic and real certificates, the verdict rules, and live
+probes against the classical, Go, OpenSSL 3.5.4, and preference-order
+servers described above. Raw lab results are recorded as JSON and CSV in the
+repository at \url{https://github.com/ozayyyy/pq-verifier}.
+
+\section{Conclusion}
+
+Advertised post-quantum support and delivered post-quantum
+protection are different properties, and only the second decides
+whether a session is protected. A prober that offers a post-quantum
+group alongside classical groups, then offers it alone, then reads
+the certificate chain, can tell the two apart from outside, with no
+access to the target's configuration and no post-quantum library of
+its own. The lab run shows the distinction is real and measurable:
+one server delivered nothing post-quantum, three delivered a hybrid
+key exchange with classical authentication, one delivered both
+halves, and one supported post-quantum key exchange without
+delivering it. The next step is the public run over the 100 named services,
+from a network that does not terminate TLS, to learn how often each
+case occurs where it matters.
+
+\begin{thebibliography}{9}
+
+\bibitem{fips203}
+National Institute of Standards and Technology.
+\textit{Module-Lattice-Based Key-Encapsulation Mechanism Standard}.
+FIPS 203, August 2024.
+\url{https://doi.org/10.6028/NIST.FIPS.203}
+
+\bibitem{fips204}
+National Institute of Standards and Technology.
+\textit{Module-Lattice-Based Digital Signature Standard}.
+FIPS 204, August 2024.
+\url{https://doi.org/10.6028/NIST.FIPS.204}
+
+\bibitem{fips205}
+National Institute of Standards and Technology.
+\textit{Stateless Hash-Based Digital Signature Standard}.
+FIPS 205, August 2024.
+\url{https://doi.org/10.6028/NIST.FIPS.205}
+
+\bibitem{ir8547}
+National Institute of Standards and Technology.
+\textit{Transitioning to Post-Quantum Cryptography}.
+NIST IR 8547, October 2026.
+\url{https://csrc.nist.gov/pubs/ir/8547/final}
+
+\bibitem{pqcvalidator}
+A. Chopra and S. Rathi.
+PQC Validator: Validating Post-Quantum Readiness in Cloud-Native 5G
+Core Networks. arXiv:2605.01454, 2 May 2026.
+\url{https://arxiv.org/abs/2605.01454}
+
+\bibitem{nothingbreaks}
+C. Han.
+Nothing Breaks: No Single Peer Can Soundly Gate Post-Quantum
+Delivery. arXiv:2609.07849, 7 September 2026.
+\url{https://arxiv.org/abs/2609.07849}
+
+\bibitem{bitsight-tls}
+M. Haque, J. Vinberg, B. Edwards, and M. Cruz.
+Empirical Assessment of Post-Quantum Cryptography Adoption Status in
+TLS. arXiv:2611.09707, 6 November 2026.
+\url{https://arxiv.org/abs/2611.09707}
+
+\bibitem{bitsight-ssh}
+M. Haque, J. Vinberg, B. Edwards, and M. Cruz.
+Empirical Study of Post-Quantum Cryptography Adoption Status in SSH
+Infrastructure. arXiv:2611.09703, 6 November 2026.
+\url{https://arxiv.org/abs/2611.09703}
+
+\bibitem{ecdhe-mlkem}
+D. Kwiatkowski, P. Kampanakis, B. Westerbaan, and C. A. Wood.
+Post-quantum hybrid ECDHE-MLKEM Key Agreement for TLSv1.3.
+draft-ietf-tls-ecdhe-mlkem-02, 2026.
+\url{https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/}
+
+\bibitem{rfc4253}
+T. Ylonen and C. Lonvick.
+The Secure Shell (SSH) Transport Layer Protocol. RFC 4253, January
+2006. \url{https://www.rfc-editor.org/rfc/rfc4253}
+
+\bibitem{rfc8446}
+E. Rescorla.
+The Transport Layer Security (TLS) Protocol Version 1.3. RFC 8446,
+August 2018. \url{https://www.rfc-editor.org/rfc/rfc8446}
+
+\end{thebibliography}
+
+\end{document}

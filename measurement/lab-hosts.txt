@@ -1,0 +1,13 @@
+# Lab measurement targets, 30 Nov 2026.
+# classical-only OpenSSL 3.0 server, self-signed RSA cert
+127.0.0.1:18445
+# Go 1.27.4 server, X25519MLKEM768 preferred, ML-DSA-65 cert
+127.0.0.1:18446
+# Go 1.27.4 server, X25519MLKEM768 preferred, ECDSA P-256 cert
+127.0.0.1:18447
+# Go 1.27.4 server, X25519 preferred over X25519MLKEM768, ECDSA cert (supports PQ, does not deliver it)
+127.0.0.1:18448
+# Minimal preference-order server (tests/fixtures/preference_server.py), X25519 preferred over X25519MLKEM768, RSA cert — silent fallback
+127.0.0.1:18449
+# OpenSSL 3.5.4 s_server, X25519MLKEM768 preferred, RSA cert
+127.0.0.1:18450

@@ -1,0 +1,71 @@
+name: Self-test action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate-rejects-classical:
+    name: Gate rejects a classical-only server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a classical-only TLS server on loopback
+        run: |
+          openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 2 -nodes -subj "/CN=localhost"
+          openssl s_server -accept 18445 -cert /tmp/cert.pem -key /tmp/key.pem -tls1_3 -www >/tmp/s_server.log 2>&1 &
+          for i in $(seq 1 40); do
+            (echo > /dev/tcp/127.0.0.1/18445) >/dev/null 2>&1 && break
+            sleep 0.25
+          done
+      - name: Probe the classical server
+        id: probe
+        continue-on-error: true
+        uses: ./
+        with:
+          host: 127.0.0.1
+          port: 18445
+          gate: pq-kex
+      - name: The gate must have failed
+        if: steps.probe.outcome != 'failure'
+        run: |
+          echo "Expected the action to fail against a classical-only server."
+          exit 1
+
+  gate-passes-post-quantum:
+    name: Gate passes a post-quantum server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Build the post-quantum test server
+        run: go build -o /tmp/pq_test_server tests/fixtures/pq_test_server.go
+      - name: Start the ML-DSA and ECDSA test servers on loopback
+        run: |
+          /tmp/pq_test_server -addr 127.0.0.1:18446 -cert-type mldsa65 >/tmp/pq_mldsa.log 2>&1 &
+          /tmp/pq_test_server -addr 127.0.0.1:18447 -cert-type ecdsa >/tmp/pq_ecdsa.log 2>&1 &
+          for port in 18446 18447; do
+            for i in $(seq 1 40); do
+              (echo > /dev/tcp/127.0.0.1/$port) >/dev/null 2>&1 && break
+              sleep 0.25
+            done
+          done
+      - name: ML-DSA server must pass the full-pq gate
+        uses: ./
+        with:
+          host: 127.0.0.1
+          port: 18446
+          gate: full-pq
+      - name: ECDSA server must pass the pq-kex gate
+        uses: ./
+        with:
+          host: 127.0.0.1
+          port: 18447
+          gate: pq-kex

@@ -6,7 +6,7 @@ Definitions (these are the paper's definitions, in plain language):
   of post-quantum key exchange.
 - Delivered post-quantum key exchange: the server selects a post-quantum
   group when the client offers post-quantum first, then classical groups
-  — the offer a normal modern client makes.
+ , the offer a normal modern client makes.
 - Silent fallback: the server is capable of post-quantum key exchange
   (advertised) but selects a classical group for the mixed offer
   (not delivered). Nothing breaks, nothing errors; the session is
@@ -14,14 +14,43 @@ Definitions (these are the paper's definitions, in plain language):
 - Post-quantum authentication: the leaf certificate's signature
   algorithm, or the CertificateVerify signature scheme, is ML-DSA
   (or another post-quantum scheme). Key exchange and authentication
-  are judged separately — a session can have one without the other.
+  are judged separately, a session can have one without the other.
 """
 
-from .constants import PQ_GROUPS, PQ_SIG_SCHEMES, oid_is_pq
+from .constants import (
+    MLDSA_LEVELS,
+    PQ_GROUPS,
+    PQ_SIG_SCHEMES,
+    STRONGEST_KEM_LEVEL,
+    STRONGEST_SIG_LEVEL,
+    kem_level_for_group,
+    kem_level_for_kex_name,
+    oid_is_pq,
+    oid_is_slh_dsa,
+)
 
 
 def _is_pq_group(code):
     return code in PQ_GROUPS if code is not None else False
+
+
+def _cert_is_slh_dsa(cert):
+    """True if a parsed certificate uses SLH-DSA for signing or its key."""
+    if oid_is_slh_dsa(cert.get("signature_algorithm_oid", "")):
+        return True
+    if oid_is_slh_dsa(cert.get("public_key_algorithm_oid", "")):
+        return True
+    for name in (cert.get("signature_algorithm", ""),
+                 cert.get("public_key_algorithm", "")):
+        if name.startswith("SLH-DSA"):
+            return True
+    return False
+
+
+def _below_strongest_note(observed, strongest):
+    return ("Negotiated %s is below the strongest level, %s. Guidance "
+            "recommends the highest security level the application can "
+            "support." % (observed, strongest))
 
 
 def tls_verdict(result):
@@ -49,16 +78,34 @@ def tls_verdict(result):
     certs = result.get("certificates") or []
     leaf = certs[0] if certs else None
     leaf_pq = False
+    leaf_slh_dsa = False
     chain_pq = False
     if leaf:
         leaf_pq = bool(leaf.get("signature_algorithm_is_pq")
                        or leaf.get("public_key_algorithm_is_pq"))
+        leaf_slh_dsa = _cert_is_slh_dsa(leaf)
     for cert in certs:
         if cert.get("signature_algorithm_is_pq") or cert.get("public_key_algorithm_is_pq"):
             chain_pq = True
     verify_scheme = result.get("certificate_verify_scheme")
     verify_pq = verify_scheme in PQ_SIG_SCHEMES if verify_scheme is not None else False
     auth_pq = leaf_pq or verify_pq
+
+    # Parameter levels. The key exchange level comes from the group the
+    # server selected for the mixed offer. The authentication level comes
+    # from the leaf signature algorithm, falling back to the
+    # CertificateVerify scheme when the leaf carries no ML-DSA level.
+    kem_level = kem_level_for_group(mixed_group) if delivered_pq_kex else None
+    auth_level = None
+    if leaf and leaf.get("signature_algorithm") in MLDSA_LEVELS:
+        auth_level = leaf["signature_algorithm"]
+    elif result.get("certificate_verify_scheme_name") in MLDSA_LEVELS:
+        auth_level = result["certificate_verify_scheme_name"]
+    level_notes = []
+    if kem_level and kem_level != STRONGEST_KEM_LEVEL:
+        level_notes.append(_below_strongest_note(kem_level, STRONGEST_KEM_LEVEL))
+    if auth_level and auth_level != STRONGEST_SIG_LEVEL:
+        level_notes.append(_below_strongest_note(auth_level, STRONGEST_SIG_LEVEL))
 
     if delivered_pq_kex and not auth_pq:
         flags.append("hybrid-kex-with-classical-auth")
@@ -69,8 +116,20 @@ def tls_verdict(result):
             for c in certs[1:])
         if rest_classical:
             flags.append("post-quantum-leaf-on-classical-chain")
+    if leaf_slh_dsa and len(certs) > 1:
+        rest_classical = all(
+            not (c.get("signature_algorithm_is_pq")
+                 or c.get("public_key_algorithm_is_pq"))
+            for c in certs[1:])
+        if rest_classical:
+            flags.append("slh-dsa-leaf-on-classical-chain")
     if delivered_pq_kex and auth_pq:
         flags.append("post-quantum-authentication")
+
+    notes = list(level_notes)
+    if "slh-dsa-leaf-on-classical-chain" in flags:
+        notes.append("SLH-DSA is hash-based, not lattice-based, so it is "
+                     "the unstructured backup if structured lattices weaken.")
 
     errors = [e for e in (result.get("mixed_error"),
                           result.get("pq_only_error"),
@@ -82,7 +141,7 @@ def tls_verdict(result):
             and not result.get("mixed_error"):
         # The server answered the post-quantum-only offer with a TLS
         # alert: it refused the offered groups. That is evidence of no
-        # post-quantum support, not a probe failure — provided the mixed
+        # post-quantum support, not a probe failure, provided the mixed
         # offer succeeded with a classical group.
         if not delivered_pq_kex:
             verdict = "classical-only"
@@ -105,8 +164,13 @@ def tls_verdict(result):
     out["pq_supported"] = pq_supported
     out["delivered_pq_kex"] = delivered_pq_kex
     out["leaf_pq"] = leaf_pq
+    out["leaf_slh_dsa"] = leaf_slh_dsa
     out["chain_pq"] = chain_pq
     out["auth_pq"] = auth_pq
+    out["kem_level"] = kem_level
+    out["auth_level"] = auth_level
+    out["level_notes"] = level_notes
+    out["notes"] = notes
     out["flags"] = flags
     out["verdict"] = verdict
     out["errors"] = errors
@@ -129,17 +193,34 @@ def tls_verdict(result):
     return out
 
 
+PQ_SSH_KEX = (
+    "mlkem512x25519-sha256", "mlkem512x25519",
+    "mlkem768x25519-sha256", "mlkem768x25519",
+    "mlkem1024x25519-sha256", "mlkem1024x25519",
+    "sntrup761x25519-sha256", "sntrup761x25519",
+)
+
+
 def ssh_verdict(result):
     """Compute the SSH verdict for a probe_ssh() result dict."""
     out = dict(result)
     if result.get("error"):
         out["verdict"] = "error"
         out["summary"] = "error: %s" % result["error"]
+        out["kem_level"] = None
+        out["level_notes"] = []
+        out["notes"] = []
         return out
     offered = result.get("pq_kex_offered") or []
     negotiated = result.get("negotiated_kex")
-    if negotiated in ("mlkem768x25519-sha256", "mlkem768x25519",
-                      "sntrup761x25519-sha256", "sntrup761x25519"):
+    kem_level = kem_level_for_kex_name(negotiated)
+    level_notes = []
+    if kem_level and kem_level != STRONGEST_KEM_LEVEL:
+        level_notes.append(_below_strongest_note(kem_level, STRONGEST_KEM_LEVEL))
+    out["kem_level"] = kem_level
+    out["level_notes"] = level_notes
+    out["notes"] = level_notes
+    if negotiated in PQ_SSH_KEX:
         out["verdict"] = "delivered-post-quantum"
         out["summary"] = "negotiated post-quantum key exchange (%s)" % negotiated
     elif offered:

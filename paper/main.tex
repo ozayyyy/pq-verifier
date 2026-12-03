@@ -206,8 +206,8 @@ standard library, and reuses it for every probe. The matching
 private key was never stored and is not needed, because the prober
 reads the ServerHello and stops. It never decapsulates. The order
 inside the key share matters as well. For X25519MLKEM768 the ML-KEM
-encapsulation key comes first and the X25519 share second, per the
-hybrid key exchange draft~\cite{ecdhe-mlkem}. The reverse order
+encapsulation key comes first and the X25519 share second, per
+RFC 10024~\cite{rfc10024}. The reverse order
 draws an illegal parameter alert from servers that check.
 
 The prober also offers ML-DSA signature schemes in the ClientHello,
@@ -218,7 +218,7 @@ would look like no post-quantum support. The certificate probe
 completes the handshake with a pure-Python TLS 1.3 client built on
 the standard library, including X25519, AES-GCM, and the TLS 1.3 key
 schedule, so the measurement does not depend on the local OpenSSL
-version. The lab machine runs OpenSSL 3.0.13, which rejects
+version. OpenSSL 3.0.13, for example, rejects
 X25519MLKEM768 outright. The prober does not call it.
 
 A TLS alert in reply to the post-quantum-only offer is evidence, not
@@ -289,7 +289,7 @@ installation step.
 
 The prober is published as the Delivered Post-Quantum Verifier at
 \url{https://github.com/ozayyyy/pq-verifier}. It is standard-library
-Python, version 0.1.0, and runs with no installation step on Python
+Python, version 0.2.0, and runs with no installation step on Python
 3.8 and later. The repository holds the prober, its test suite, and the
 lab results. The paper source is in the
 same repository, so a reader can go from the paper to the code that
@@ -321,6 +321,19 @@ $ python3 delivered_pq_verifier.py tls example.com --gate --require pq-kex
 Gate mode exits 0 when the requirement is met, 1 when it is not,
 and 2 on a probe error, so a deployment pipeline can fail a build
 that stops delivering post-quantum key exchange.
+
+The prober also reports the parameter level it observed, not only
+the algorithm. For key exchange it reports ML-KEM-512, ML-KEM-768,
+or ML-KEM-1024 from the negotiated group, and for authentication
+ML-DSA-44, ML-DSA-65, or ML-DSA-87 from the certificate chain. When
+the negotiated level is below the strongest, the output says so,
+because guidance issued after November 2026 recommends the highest
+security level the application can support~\cite{cirg}. The
+certificate parser also recognises SLH-DSA leaves, the hash-based
+signature scheme of FIPS 205~\cite{fips205}. SLH-DSA rests on no
+lattice assumption, so a leaf that uses it on an otherwise classical
+chain is reported separately from an ML-DSA leaf: it is the
+unstructured backup if structured lattices weaken.
 
 \section{Measurement}
 
@@ -469,12 +482,12 @@ external prober has.
 
 \section{Reproducibility}
 
-The tool is standard-library Python, version 0.1.0, and runs with no
+The tool is standard-library Python, version 0.2.0, and runs with no
 installation step. The lab measurement used Python 3.12.3, Go 1.27.4
 for the Go test servers, system OpenSSL 3.0.13 for the classical
 server, OpenSSL 3.5.4 built from source for one server, and the
 minimal preference-order server described above. The test suite has
-30 tests and passes in full, covering the
+39 tests and passes in full, covering the
 cryptographic primitives against published vectors, the parsers
 against synthetic and real certificates, the verdict rules, and live
 probes against the classical, Go, OpenSSL 3.5.4, and preference-order
@@ -547,11 +560,17 @@ Empirical Study of Post-Quantum Cryptography Adoption Status in SSH
 Infrastructure. arXiv:2611.09703, 6 November 2026.
 \url{https://arxiv.org/abs/2611.09703}
 
-\bibitem{ecdhe-mlkem}
-D. Kwiatkowski, P. Kampanakis, B. Westerbaan, and C. A. Wood.
+\bibitem{rfc10024}
+D. Kwiatkowski, P. Kampanakis, B. Westerbaan, and D. Stebila.
 Post-quantum hybrid ECDHE-MLKEM Key Agreement for TLSv1.3.
-draft-ietf-tls-ecdhe-mlkem-02, 2026.
-\url{https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/}
+RFC 10024, August 2026.
+\url{https://www.rfc-editor.org/rfc/rfc10024}
+
+\bibitem{cirg}
+Cryptography Incident Review Group.
+Initial Assessment of Anthropic's Findings on Lattice Cryptography.
+30 November 2026.
+\url{https://cirg.org/statements/1/}
 
 \bibitem{rfc4253}
 T. Ylonen and C. Lonvick.

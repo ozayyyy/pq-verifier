@@ -1,6 +1,6 @@
 # Delivered Post-Quantum Verifier
 
-Paper: https://doi.org/10.5281/zenodo.24678352
+Paper: https://doi.org/10.5281/zenodo.24678351
 
 A server can advertise ML-KEM-768, have it in its config, and still
 serve a classical session: it can prefer X25519 when both are offered,
@@ -28,13 +28,36 @@ For one host, over TLS 1.3, it runs three probes:
 
 For SSH it sends a KEXINIT offering `mlkem768x25519-sha256` first and
 reads the server's KEXINIT, then computes the key exchange that would
-actually be negotiated from the two lists.
+actually be negotiated from the two lists. It also reports the
+ML-KEM parameter level of the negotiated exchange and any
+post-quantum host key algorithms the server offers, including the
+hybrid `ssh-mldsa44-ed25519` family.
 
 Verdicts: `delivered-post-quantum`, `delivered-hybrid-key-exchange`,
 `silent-fallback`, `classical-only`, `inconclusive`, `error`.
 
 Flags: `hybrid-kex-with-classical-auth`,
-`post-quantum-leaf-on-classical-chain`, `post-quantum-authentication`.
+`post-quantum-leaf-on-classical-chain`, `slh-dsa-leaf-on-classical-chain`,
+`post-quantum-authentication`,
+
+The report also names the negotiated parameter level, ML-KEM-512/768/1024
+and ML-DSA-44/65/87, and says so when the level is below the strongest.
+`slh-dsa-leaf-on-classical-chain`.
+
+Parameter levels: the report names the level that was negotiated,
+not only the algorithm. Key exchange reports ML-KEM-512, ML-KEM-768,
+or ML-KEM-1024 from the selected group, and authentication reports
+ML-DSA-44, ML-DSA-65, or ML-DSA-87 from the certificate chain. The
+same levels appear in `--json` output as `kem_level` and
+`auth_level`, and in CSV output. When the negotiated level is below
+the strongest (ML-KEM-1024, ML-DSA-87), the output says so, because
+guidance recommends the highest security level the application can
+support.
+
+The certificate parser also recognises SLH-DSA leaves. SLH-DSA is
+hash-based, not lattice-based, so it is the unstructured backup if
+structured lattices weaken. A leaf that uses it on an otherwise
+classical chain is flagged separately from an ML-DSA leaf.
 
 ## Install
 
@@ -77,7 +100,7 @@ ML-KEM-768 public key (1184 bytes, embedded in `dpqv/constants.py`,
 generated with the `cryptography` library 50.0.2; the matching private
 key was never saved) followed by a fresh X25519 public key (32 bytes).
 The order is group-specific: for X25519MLKEM768 the ML-KEM key comes
-first, per draft-ietf-tls-ecdhe-mlkem-02 section 4.1.
+first, per RFC 10024 section 4.1.
 
 Two things that look like shortcuts do not work, and both were found
 by testing against a real post-quantum server (Go 1.27.4):
@@ -112,14 +135,15 @@ and it never decapsulates anything.
 python3 -m unittest discover -s tests -v
 ```
 
-30 tests, all passing (Python 3.12.3, OpenSSL 3.0.13,
-OpenSSH 9.6p1 — Go 1.27.4 is used only to
+39 tests, all passing (Python 3.12.3, OpenSSL 3.0.13,
+OpenSSH 9.6p1. Go 1.27.4 is used only to
 build the test server fixture in `tests/fixtures/`).
 
 The suite covers: X25519 against RFC 7748 vectors, AES and AES-GCM
 against FIPS 197 and NIST vectors, DER parsing against real
-certificates plus a synthetic ML-DSA certificate, SSH KEXINIT parsing
-against a fake server, verdict rules for every verdict, a local
+certificates plus synthetic ML-DSA and SLH-DSA certificates, SSH
+KEXINIT parsing against a fake server, parameter-level reporting for
+TLS and SSH, verdict rules for every verdict, a local
 classical-only OpenSSL server (verdict `classical-only`, Finished
 verified), a local Go 1.27.4 post-quantum server with an ML-DSA-65
 certificate (verdict `delivered-post-quantum`) and with an ECDSA

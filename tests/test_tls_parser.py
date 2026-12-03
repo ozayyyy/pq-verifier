@@ -6,8 +6,15 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from dpqv.constants import kem_level_for_group, kem_level_for_kex_name
 from dpqv.tls import build_client_hello, parse_server_hello
 from dpqv.verdict import tls_verdict
+
+GROUP_NAMES = {
+    0x001D: "x25519",
+    0x11EC: "X25519MLKEM768",
+    0x11ED: "SecP384r1MLKEM1024",
+}
 
 
 def _synthetic_server_hello(group, cipher=0x1301):
@@ -56,10 +63,10 @@ class TestVerdict(unittest.TestCase):
         return {
             "host": "example.com", "port": 443,
             "mixed_selected_group": mixed,
-            "mixed_selected_group_name": "x25519" if mixed == 0x001D else "X25519MLKEM768",
+            "mixed_selected_group_name": GROUP_NAMES.get(mixed),
             "mixed_hello_retry": False, "mixed_error": None,
             "pq_only_selected_group": pq_only,
-            "pq_only_selected_group_name": "X25519MLKEM768" if pq_only == 0x11EC else None,
+            "pq_only_selected_group_name": GROUP_NAMES.get(pq_only) if pq_only else None,
             "pq_only_hello_retry": False, "pq_only_error": None,
             "certificates": certs or [{
                 "signature_algorithm": "ecdsa-with-SHA256",
@@ -121,6 +128,88 @@ class TestVerdict(unittest.TestCase):
         r["pq_only_error"] = "connect failed"
         v = tls_verdict(r)
         self.assertEqual(v["verdict"], "error")
+
+    def test_kem_level_helpers(self):
+        self.assertEqual(kem_level_for_group(0x11EC), "ML-KEM-768")
+        self.assertEqual(kem_level_for_group(0x11ED), "ML-KEM-1024")
+        self.assertEqual(kem_level_for_group(0x0200), "ML-KEM-512")
+        self.assertIsNone(kem_level_for_group(0x001D))
+        self.assertEqual(kem_level_for_kex_name("mlkem768x25519-sha256"),
+                         "ML-KEM-768")
+        self.assertEqual(kem_level_for_kex_name("mlkem1024x25519-sha256"),
+                         "ML-KEM-1024")
+        self.assertIsNone(kem_level_for_kex_name("curve25519-sha256"))
+
+    def test_kem_level_768_below_strongest(self):
+        v = tls_verdict(self._base(mixed=0x11EC, pq_only=0x11EC))
+        self.assertEqual(v["kem_level"], "ML-KEM-768")
+        self.assertIsNone(v["auth_level"])
+        self.assertEqual(len(v["level_notes"]), 1)
+        self.assertIn("ML-KEM-768 is below the strongest level, ML-KEM-1024",
+                      v["level_notes"][0])
+
+    def test_kem_level_1024_no_note(self):
+        v = tls_verdict(self._base(mixed=0x11ED, pq_only=0x11EC))
+        self.assertEqual(v["kem_level"], "ML-KEM-1024")
+        self.assertEqual(v["level_notes"], [])
+
+    def test_auth_level_65_below_strongest(self):
+        certs = [{
+            "signature_algorithm": "ML-DSA-65",
+            "signature_algorithm_is_pq": True,
+            "public_key_algorithm": "ML-DSA-65",
+            "public_key_algorithm_is_pq": True,
+        }]
+        v = tls_verdict(self._base(mixed=0x11EC, pq_only=0x11EC,
+                                   certs=certs, verify=0x0905))
+        self.assertEqual(v["auth_level"], "ML-DSA-65")
+        self.assertIn("ML-DSA-65 is below the strongest level, ML-DSA-87",
+                      "; ".join(v["level_notes"]))
+
+    def test_auth_level_87_no_auth_note(self):
+        certs = [{
+            "signature_algorithm": "ML-DSA-87",
+            "signature_algorithm_is_pq": True,
+            "public_key_algorithm": "ML-DSA-87",
+            "public_key_algorithm_is_pq": True,
+        }]
+        v = tls_verdict(self._base(mixed=0x11ED, pq_only=0x11EC,
+                                   certs=certs, verify=0x0906))
+        self.assertEqual(v["auth_level"], "ML-DSA-87")
+        self.assertEqual(v["level_notes"], [])
+
+    def test_slhdsa_leaf_on_classical_chain(self):
+        certs = [
+            {"signature_algorithm": "SLH-DSA-SHA2-128s",
+             "signature_algorithm_oid": "2.16.840.1.101.3.4.3.20",
+             "signature_algorithm_is_pq": True,
+             "public_key_algorithm": "SLH-DSA-SHA2-128s",
+             "public_key_algorithm_oid": "2.16.840.1.101.3.4.3.20",
+             "public_key_algorithm_is_pq": True},
+            {"signature_algorithm": "sha256WithRSAEncryption",
+             "signature_algorithm_is_pq": False,
+             "public_key_algorithm": "RSA",
+             "public_key_algorithm_is_pq": False},
+        ]
+        v = tls_verdict(self._base(mixed=0x11EC, pq_only=0x11EC,
+                                   certs=certs, verify=0x0905))
+        self.assertTrue(v["leaf_slh_dsa"])
+        self.assertIn("slh-dsa-leaf-on-classical-chain", v["flags"])
+        self.assertIn("hash-based, not lattice-based", "; ".join(v["notes"]))
+
+    def test_slhdsa_leaf_without_chain_is_not_flagged(self):
+        certs = [{
+            "signature_algorithm": "SLH-DSA-SHA2-128s",
+            "signature_algorithm_oid": "2.16.840.1.101.3.4.3.20",
+            "signature_algorithm_is_pq": True,
+            "public_key_algorithm": "SLH-DSA-SHA2-128s",
+            "public_key_algorithm_oid": "2.16.840.1.101.3.4.3.20",
+            "public_key_algorithm_is_pq": True,
+        }]
+        v = tls_verdict(self._base(mixed=0x11EC, pq_only=0x11EC,
+                                   certs=certs, verify=0x0905))
+        self.assertTrue(v["leaf_slh_dsa"])
+        self.assertNotIn("slh-dsa-leaf-on-classical-chain", v["flags"])
 
 
 if __name__ == "__main__":

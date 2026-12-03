@@ -36,7 +36,13 @@ def _print_tls_human(result):
           % result.get("pq_only_selected_group_name"))
     print("Post-quantum supported: %s" % result.get("pq_supported"))
     print("Delivered post-quantum key exchange: %s" % result.get("delivered_pq_kex"))
+    if result.get("kem_level"):
+        print("Key exchange level: %s" % result["kem_level"])
     print("Post-quantum authentication: %s" % result.get("auth_pq"))
+    if result.get("auth_level"):
+        print("Authentication level: %s" % result["auth_level"])
+    for note in result.get("notes") or []:
+        print("Note: %s" % note)
     if result.get("certificate_verify_scheme_name"):
         print("CertificateVerify scheme: %s"
               % result["certificate_verify_scheme_name"])
@@ -69,8 +75,15 @@ def _print_ssh_human(result):
     print("Post-quantum KEX offered: %s"
           % (", ".join(result.get("pq_kex_offered") or []) or "none"))
     print("Negotiated KEX: %s" % result.get("negotiated_kex"))
+    if result.get("kem_level"):
+        print("Key exchange level: %s" % result["kem_level"])
+    for note in result.get("notes") or []:
+        print("Note: %s" % note)
     print("Host key algorithms offered: %s"
           % (", ".join(result.get("server_host_key_algorithms") or [])))
+    if result.get("pq_host_key_offered"):
+        print("Post-quantum host key algorithms offered: %s"
+              % ", ".join(result["pq_host_key_offered"]))
 
 
 def _parse_host_line(line):
@@ -94,7 +107,7 @@ def cmd_tls(args):
         _print_tls_human(result)
     if args.gate:
         passed, reason = gate_passes(result, args.require)
-        print("Gate (%s): %s — %s" % (args.require, "PASS" if passed else "FAIL", reason))
+        print("Gate (%s): %s, %s" % (args.require, "PASS" if passed else "FAIL", reason))
         return 0 if passed else (2 if result["verdict"] in ("error", "inconclusive") else 1)
     return 0 if result["verdict"] not in ("error",) else 2
 
@@ -124,7 +137,7 @@ def cmd_scan(args):
             result["protocol"] = "tls"
             results.append(result)
             if not args.json_out:
-                print("%s:%s tls %s — %s" % (host, port_tls, result["verdict"], result["summary"]))
+                print("%s:%s tls %s: %s" % (host, port_tls, result["verdict"], result["summary"]))
             if args.gate:
                 passed, _ = gate_passes(result, args.require)
                 if not passed:
@@ -137,7 +150,7 @@ def cmd_scan(args):
             result["protocol"] = "ssh"
             results.append(result)
             if not args.json_out:
-                print("%s:%s ssh %s — %s" % (host, port_ssh, result["verdict"], result["summary"]))
+                print("%s:%s ssh %s: %s" % (host, port_ssh, result["verdict"], result["summary"]))
             if result["verdict"] == "error":
                 worst = max(worst, 2)
         time.sleep(args.delay)
@@ -150,7 +163,8 @@ def cmd_scan(args):
             writer = csv.writer(fh)
             writer.writerow(["host", "port", "protocol", "verdict", "summary",
                              "pq_supported", "delivered_pq_kex", "auth_pq",
-                             "mixed_selected_group", "pq_only_selected_group"])
+                             "mixed_selected_group", "pq_only_selected_group",
+                             "kem_level", "auth_level"])
             for r in results:
                 writer.writerow([
                     r.get("host"), r.get("port"), r.get("protocol"),
@@ -159,6 +173,7 @@ def cmd_scan(args):
                     r.get("auth_pq"),
                     r.get("mixed_selected_group_name"),
                     r.get("pq_only_selected_group_name"),
+                    r.get("kem_level"), r.get("auth_level"),
                 ])
         print("Wrote %d results to %s" % (len(results), args.csv_out))
     return worst

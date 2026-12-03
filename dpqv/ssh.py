@@ -4,7 +4,7 @@ The client sends its own KEXINIT offering post-quantum key exchange
 first, then reads the server's KEXINIT. The negotiated key exchange is
 computed from the two lists exactly as RFC 4253 specifies: the first
 algorithm in the client's list that also appears in the server's list.
-No authentication is attempted and no session is established — the
+No authentication is attempted and no session is established, the
 probe stops after the KEXINIT exchange.
 """
 
@@ -13,11 +13,14 @@ import socket
 import struct
 
 PQ_KEX = {
+    "mlkem512x25519-sha256",
+    "mlkem512x25519",
     "mlkem768x25519-sha256",
     "mlkem768x25519",
     "sntrup761x25519-sha256",
     "sntrup761x25519",
     "mlkem1024x25519-sha256",
+    "mlkem1024x25519",
 }
 PQ_HOST_KEY_ALGS = {
     "ssh-mldsa44",
@@ -26,10 +29,15 @@ PQ_HOST_KEY_ALGS = {
     "mldsa44",
     "mldsa65",
     "mldsa87",
+    "ssh-mldsa44-ed25519",
+    "ssh-mldsa65-ed25519",
+    "ssh-mldsa87-ed25519",
 }
 
 OUR_KEX = [
     "mlkem768x25519-sha256",
+    "mlkem1024x25519-sha256",
+    "mlkem512x25519-sha256",
     "sntrup761x25519-sha256",
     "curve25519-sha256",
     "curve25519-sha256@libssh.org",

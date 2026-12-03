@@ -17,13 +17,14 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dpqv.constants import oid_is_pq
+from dpqv.constants import oid_is_pq, oid_is_slh_dsa
 from dpqv.der import decode_oid, parse_certificate
 from dpqv.ssh import build_kexinit, parse_kexinit, probe_ssh
 from dpqv.verdict import ssh_verdict
 
 RSA_SHA256_OID_DER = bytes.fromhex("2a864886f70d01010b")
 MLDSA65_OID_DER = bytes.fromhex("608648016503040312")
+SLHDSA128S_OID_DER = bytes.fromhex("608648016503040314")
 
 
 def _make_cert(tmpdir, keytype="rsa"):
@@ -86,6 +87,25 @@ class TestDer(unittest.TestCase):
             # Public key is still RSA.
             self.assertEqual(cert["public_key_algorithm"], "RSA")
 
+    def test_synthetic_slhdsa_cert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            der, _, _ = _make_cert(tmp, "rsa")
+            # The SLH-DSA-SHA2-128s OID has the same encoded length as
+            # the ML-DSA-65 OID, so the replacement keeps the DER valid.
+            self.assertEqual(len(SLHDSA128S_OID_DER), len(MLDSA65_OID_DER))
+            patched = der.replace(RSA_SHA256_OID_DER, SLHDSA128S_OID_DER)
+            cert = parse_certificate(patched)
+            self.assertEqual(cert["signature_algorithm"], "SLH-DSA-SHA2-128s")
+            self.assertTrue(cert["signature_algorithm_is_pq"])
+            self.assertTrue(oid_is_slh_dsa(cert["signature_algorithm_oid"]))
+            self.assertEqual(cert["public_key_algorithm"], "RSA")
+
+    def test_oid_is_slh_dsa(self):
+        self.assertTrue(oid_is_slh_dsa("2.16.840.1.101.3.4.3.20"))
+        self.assertTrue(oid_is_slh_dsa("2.16.840.1.101.3.4.3.25"))
+        self.assertFalse(oid_is_slh_dsa("2.16.840.1.101.3.4.3.18"))
+        self.assertFalse(oid_is_slh_dsa("1.2.840.113549.1.1.11"))
+
 
 def _name_list_bytes(names):
     joined = ",".join(names).encode()
@@ -103,6 +123,31 @@ def _fake_kexinit_packet(kex, host_keys):
     if pad_len < 4:
         pad_len += 8
     return struct.pack(">I", 1 + len(payload) + pad_len) + bytes([pad_len]) + payload + bytes(pad_len)
+
+
+def _probe_fake(kex, host_keys):
+    """Run probe_ssh against a fake server offering kex and host_keys."""
+    import socket
+    packet = _fake_kexinit_packet(kex, host_keys)
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+    server.listen(1)
+
+    def serve():
+        conn, _ = server.accept()
+        conn.sendall(b"SSH-2.0-OpenSSH_9.6 FakeServer\r\n")
+        conn.recv(4096)
+        conn.sendall(packet)
+        conn.close()
+        server.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    result = ssh_verdict(probe_ssh("127.0.0.1", port=port, timeout=5.0))
+    t.join(timeout=5)
+    return result
 
 
 class TestSSH(unittest.TestCase):
@@ -154,6 +199,28 @@ class TestSSH(unittest.TestCase):
         self.assertEqual(result["negotiated_kex"], "mlkem768x25519-sha256")
         self.assertEqual(result["verdict"], "delivered-post-quantum")
         self.assertIn("mlkem768x25519-sha256", result["pq_kex_offered"])
+
+    def test_mlkem768_level_below_strongest(self):
+        result = _probe_fake(
+            ["mlkem768x25519-sha256", "curve25519-sha256"],
+            ["ssh-ed25519"])
+        self.assertEqual(result["kem_level"], "ML-KEM-768")
+        self.assertEqual(result["verdict"], "delivered-post-quantum")
+        self.assertEqual(len(result["level_notes"]), 1)
+        self.assertIn("ML-KEM-768 is below the strongest level, ML-KEM-1024",
+                      result["level_notes"][0])
+
+    def test_mlkem1024_level_and_hybrid_host_key(self):
+        result = _probe_fake(
+            ["mlkem1024x25519-sha256", "curve25519-sha256"],
+            ["ssh-mldsa44-ed25519", "ssh-ed25519"])
+        self.assertIsNone(result.get("error"), result)
+        self.assertEqual(result["negotiated_kex"], "mlkem1024x25519-sha256")
+        self.assertEqual(result["kem_level"], "ML-KEM-1024")
+        self.assertEqual(result["level_notes"], [])
+        self.assertEqual(result["verdict"], "delivered-post-quantum")
+        self.assertIn("mlkem1024x25519-sha256", result["pq_kex_offered"])
+        self.assertIn("ssh-mldsa44-ed25519", result["pq_host_key_offered"])
 
 
 if __name__ == "__main__":

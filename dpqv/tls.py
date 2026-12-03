@@ -6,7 +6,7 @@ Two probes, both of which read what the server *actually* sends:
    X25519MLKEM768 first, then classical groups. Only the ServerHello is
    read: the group the server selects is the key exchange that would be
    delivered to a client offering exactly that list. The connection is
-   then closed — the handshake is deliberately not completed, because
+   then closed, the handshake is deliberately not completed, because
    completing a post-quantum handshake would require an ML-KEM
    decapsulation this tool cannot do without a post-quantum library.
    A second probe offers only X25519MLKEM768: if the server selects it
@@ -119,7 +119,7 @@ def build_client_hello(host, groups, key_shares, legacy_session_id=b""):
     sig_body = _u16(2 * len(SIG_ALGS_OFFERED)) + b"".join(
         _u16(s) for s in SIG_ALGS_OFFERED)
     extensions += _ext(13, sig_body)
-    # signature_algorithms_cert (50) — same list.
+    # signature_algorithms_cert (50), same list.
     extensions += _ext(50, sig_body)
     extensions += _ext(43, _u8(2) + _u16(0x0304))  # supported_versions: TLS 1.3
     ks_body = b""
@@ -241,8 +241,8 @@ def _read_handshake_messages(reader, max_messages=8):
 def _hybrid_share(x25519_pub):
     """Key-share bytes for X25519MLKEM768.
 
-    Order matters and is group-specific (draft-ietf-tls-ecdhe-mlkem-02
-    section 4.1, confirmed in Go 1.27.4 crypto/tls/key_schedule.go):
+    Order matters and is group-specific (RFC 10024 section 4.1,
+    confirmed in Go 1.27.4 crypto/tls/key_schedule.go):
     for X25519MLKEM768 the ML-KEM-768 encapsulation key comes FIRST
     (1184 bytes, the embedded genuinely generated key from constants),
     then the fresh X25519 public key (32 bytes). For the SecP groups the

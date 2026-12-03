@@ -2,7 +2,7 @@
 
 Only what the verifier needs: the signature algorithm OID of each
 certificate in a chain, the subject public-key algorithm OID, issuer and
-subject names, and validity dates. No chain validation is attempted — the
+subject names, and validity dates. No chain validation is attempted, the
 verifier reports what the server *presented*, it does not decide whether
 the chain is trusted.
 """

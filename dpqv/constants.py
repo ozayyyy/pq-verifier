@@ -86,6 +86,11 @@ OID_NAMES = {
     "2.16.840.1.101.3.4.3.18": "ML-DSA-65",
     "2.16.840.1.101.3.4.3.19": "ML-DSA-87",
     "2.16.840.1.101.3.4.3.20": "SLH-DSA-SHA2-128s",
+    "2.16.840.1.101.3.4.3.21": "SLH-DSA-SHA2-128f",
+    "2.16.840.1.101.3.4.3.22": "SLH-DSA-SHA2-192s",
+    "2.16.840.1.101.3.4.3.23": "SLH-DSA-SHA2-192f",
+    "2.16.840.1.101.3.4.3.24": "SLH-DSA-SHA2-256s",
+    "2.16.840.1.101.3.4.3.25": "SLH-DSA-SHA2-256f",
     "2.16.840.1.101.3.4.4.1": "ML-KEM-512",
     "2.16.840.1.101.3.4.4.2": "ML-KEM-768",
     "2.16.840.1.101.3.4.4.3": "ML-KEM-1024",
@@ -102,9 +107,25 @@ PQ_OIDS = {
     "2.16.840.1.101.3.4.3.18",
     "2.16.840.1.101.3.4.3.19",
     "2.16.840.1.101.3.4.3.20",
+    "2.16.840.1.101.3.4.3.21",
+    "2.16.840.1.101.3.4.3.22",
+    "2.16.840.1.101.3.4.3.23",
+    "2.16.840.1.101.3.4.3.24",
+    "2.16.840.1.101.3.4.3.25",
     "2.16.840.1.101.3.4.4.1",
     "2.16.840.1.101.3.4.4.2",
     "2.16.840.1.101.3.4.4.3",
+}
+# SLH-DSA signature algorithm OIDs (FIPS 205). SLH-DSA is hash-based,
+# not lattice-based, so it is the unstructured backup if structured
+# lattices weaken.
+SLH_DSA_OIDS = {
+    "2.16.840.1.101.3.4.3.20",
+    "2.16.840.1.101.3.4.3.21",
+    "2.16.840.1.101.3.4.3.22",
+    "2.16.840.1.101.3.4.3.23",
+    "2.16.840.1.101.3.4.3.24",
+    "2.16.840.1.101.3.4.3.25",
 }
 # OIDs under the composite-ML-DSA arc are treated as post-quantum too.
 COMPOSITE_MLDSA_ARC = "2.16.840.1.114027.80.8.1."
@@ -117,6 +138,47 @@ def oid_is_pq(oid):
     if oid.startswith(COMPOSITE_MLDSA_ARC):
         return True
     return False
+
+
+def oid_is_slh_dsa(oid):
+    """True if an X.509 algorithm OID is an SLH-DSA signature algorithm."""
+    return oid in SLH_DSA_OIDS
+
+
+# --- Parameter levels ---------------------------------------------------
+# The parameter level a group or algorithm negotiates. ML-KEM-1024 and
+# ML-DSA-87 are the strongest standardised levels. Guidance issued
+# after November 2026 recommends the highest security level the
+# application can support, so the verifier reports the level it
+# observed and notes when it is below the strongest.
+GROUP_KEM_LEVEL = {
+    0x0200: "ML-KEM-512",
+    0x0201: "ML-KEM-768",
+    0x0202: "ML-KEM-1024",
+    0x11EB: "ML-KEM-768",
+    0x11EC: "ML-KEM-768",
+    0x11ED: "ML-KEM-1024",
+}
+STRONGEST_KEM_LEVEL = "ML-KEM-1024"
+STRONGEST_SIG_LEVEL = "ML-DSA-87"
+MLDSA_LEVELS = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
+
+
+def kem_level_for_group(code):
+    """ML-KEM parameter level for a TLS group code, or None."""
+    if code is None:
+        return None
+    return GROUP_KEM_LEVEL.get(code)
+
+
+def kem_level_for_kex_name(name):
+    """ML-KEM parameter level for an SSH KEX algorithm name, or None."""
+    if not name:
+        return None
+    for level in ("ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"):
+        if name.startswith("mlkem" + level.rsplit("-", 1)[1]):
+            return level
+    return None
 
 
 def group_name(code):
@@ -138,7 +200,7 @@ def oid_name(oid):
 # MLKEM768PrivateKey.generate(); only the public bytes are embedded here.
 # The matching private key was never saved and is not needed: the verifier
 # reads the ServerHello and stops, it never completes a post-quantum
-# handshake, so it never decapsulates. A random 1184 bytes will NOT do —
+# handshake, so it never decapsulates. A random 1184 bytes will NOT do,
 # servers validate the public key and answer with an illegal_parameter
 # alert (verified against Go 1.27.4, 30 Nov 2026).
 MLKEM768_PUBLIC_KEY = base64.b64decode(

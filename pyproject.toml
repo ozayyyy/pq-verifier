@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "delivered-pq-verifier"
+version = "0.2.0"
+description = "Prove that post-quantum protection was actually delivered on the wire, not just configured. A TLS 1.3 and SSH prober that detects silent fallback to classical key exchange, with a CI gate."
+readme = "README.md"
+authors = [
+    { name = "Osama Asghar" },
+]
+license = { text = "MIT" }
+requires-python = ">=3.8"
+keywords = [
+    "post-quantum",
+    "ml-kem",
+    "ml-dsa",
+    "slh-dsa",
+    "tls",
+    "ssh",
+    "tls13",
+    "cryptography",
+    "quantum-safe",
+    "security",
+    "network-security",
+    "security-audit",
+    "measurement",
+    "ci",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: MIT License",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+]
+
+[project.urls]
+Homepage = "https://github.com/ozayyyy/pq-verifier"
+Repository = "https://github.com/ozayyyy/pq-verifier"
+Paper = "https://doi.org/10.5281/zenodo.24678351"
+
+[project.scripts]
+dpqv = "dpqv.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dpqv"]

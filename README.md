@@ -1,5 +1,8 @@
 # Delivered Post-Quantum Verifier
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24678351.svg)](https://doi.org/10.5281/zenodo.24678351)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
+
 Paper: https://doi.org/10.5281/zenodo.24678351
 
 A server can advertise ML-KEM-768, have it in its config, and still

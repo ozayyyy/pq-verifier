@@ -1,0 +1,24 @@
+name: "Delivered Post-Quantum Verifier"
+description: "Probe a TLS server and fail the workflow unless post-quantum key exchange was actually delivered on the wire."
+author: "Muhammad Osama Asghar"
+inputs:
+  host:
+    description: "Hostname or IP address to probe over TLS."
+    required: true
+  gate:
+    description: "Gate requirement. pq-kex requires delivered post-quantum key exchange. full-pq also requires post-quantum authentication."
+    required: false
+    default: "pq-kex"
+  port:
+    description: "TLS port to probe."
+    required: false
+    default: "443"
+runs:
+  using: "composite"
+  steps:
+    - name: Probe host for delivered post-quantum protection
+      shell: bash
+      run: python3 "${{ github.action_path }}/delivered_pq_verifier.py" tls "${{ inputs.host }}" --port "${{ inputs.port }}" --gate --require "${{ inputs.gate }}"
+branding:
+  icon: "shield"
+  color: "blue"

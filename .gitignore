@@ -6,3 +6,6 @@ paper/*.out
 paper/arxiv-submission/
 paper/data/
 measurement/hosts.txt
+dist/
+build/
+*.egg-info/

@@ -14,11 +14,11 @@ jobs:
     name: Gate rejects a classical-only server
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Start a classical-only TLS server on loopback
         run: |
           openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 2 -nodes -subj "/CN=localhost"
-          openssl s_server -accept 18445 -cert /tmp/cert.pem -key /tmp/key.pem -tls1_3 -www >/tmp/s_server.log 2>&1 &
+          openssl s_server -accept 18445 -cert /tmp/cert.pem -key /tmp/key.pem -tls1_3 -groups X25519:P-256:P-384 -www >/tmp/s_server.log 2>&1 &
           for i in $(seq 1 40); do
             (echo > /dev/tcp/127.0.0.1/18445) >/dev/null 2>&1 && break
             sleep 0.25
@@ -41,7 +41,7 @@ jobs:
     name: Gate passes a post-quantum server
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"

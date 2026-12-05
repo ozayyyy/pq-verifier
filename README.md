@@ -208,3 +208,13 @@ Cryptography Adoption Status in SSH Infrastructure", arXiv:2611.09703
 (6 November 2026).
 
 The accompanying paper is in `paper/`.
+
+## Related tool: Jargon
+
+This tool checks what live servers actually negotiate. To check what
+your own codebase contains, use
+[Jargon](https://github.com/ozayyyy/Jargon), a read-only inventory
+scanner that finds every cryptographic algorithm in a directory of
+code, configs, certificates and keys, RSA, ECDSA, Ed25519, ML-KEM,
+ML-DSA, SLH-DSA and hybrids, and reports what is classical, hybrid,
+post-quantum or deprecated, so a team can plan its migration.

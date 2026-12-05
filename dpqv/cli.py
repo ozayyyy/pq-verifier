@@ -57,6 +57,15 @@ def _print_tls_human(result):
         print("  public key algorithm: %s (post-quantum: %s)"
               % (cert.get("public_key_algorithm"),
                  cert.get("public_key_algorithm_is_pq")))
+        if cert.get("public_key_curve"):
+            print("  public key curve: %s" % cert["public_key_curve"])
+        if "is_ca" in cert:
+            print("  CA certificate: %s" % cert["is_ca"])
+    if result.get("p256_ca_keys"):
+        print("P-256 CA keys: %s" % ", ".join(
+            "certificate %d (%s)" % (entry["index"], entry["subject"] or "no subject")
+            for entry in result["p256_ca_keys"]))
+    print("Chrome March 2027 blocked: %s" % result.get("chrome_2027_blocked"))
     if result.get("flags"):
         print("Flags: %s" % ", ".join(result["flags"]))
     if result.get("errors"):
@@ -164,7 +173,8 @@ def cmd_scan(args):
             writer.writerow(["host", "port", "protocol", "verdict", "summary",
                              "pq_supported", "delivered_pq_kex", "auth_pq",
                              "mixed_selected_group", "pq_only_selected_group",
-                             "kem_level", "auth_level"])
+                             "kem_level", "auth_level",
+                             "chrome_2027_blocked", "p256_ca_keys"])
             for r in results:
                 writer.writerow([
                     r.get("host"), r.get("port"), r.get("protocol"),
@@ -174,6 +184,9 @@ def cmd_scan(args):
                     r.get("mixed_selected_group_name"),
                     r.get("pq_only_selected_group_name"),
                     r.get("kem_level"), r.get("auth_level"),
+                    r.get("chrome_2027_blocked"),
+                    "; ".join("%d:%s" % (entry["index"], entry["subject"])
+                              for entry in r.get("p256_ca_keys") or []),
                 ])
         print("Wrote %d results to %s" % (len(results), args.csv_out))
     return worst
@@ -194,7 +207,8 @@ def main(argv=None):
     p_tls.add_argument("--json", action="store_true")
     p_tls.add_argument("--gate", action="store_true",
                        help="exit non-zero unless the requirement is met")
-    p_tls.add_argument("--require", choices=["pq-kex", "full-pq"], default="pq-kex")
+    p_tls.add_argument("--require", choices=["pq-kex", "full-pq", "no-p256-ca"],
+                       default="pq-kex")
     p_tls.set_defaults(func=cmd_tls)
 
     p_ssh = sub.add_parser("ssh", help="probe one host over SSH")
@@ -213,7 +227,8 @@ def main(argv=None):
     p_scan.add_argument("--json-out")
     p_scan.add_argument("--csv-out")
     p_scan.add_argument("--gate", action="store_true")
-    p_scan.add_argument("--require", choices=["pq-kex", "full-pq"], default="pq-kex")
+    p_scan.add_argument("--require", choices=["pq-kex", "full-pq", "no-p256-ca"],
+                        default="pq-kex")
     p_scan.set_defaults(func=cmd_scan)
 
     args = parser.parse_args(argv)

@@ -7,7 +7,7 @@ verifier reports what the server *presented*, it does not decide whether
 the chain is trusted.
 """
 
-from .constants import oid_name, oid_is_pq
+from .constants import BASIC_CONSTRAINTS_OID, oid_name, oid_is_pq
 
 # Universal tag numbers used here.
 TAG_BOOLEAN = 0x01
@@ -137,6 +137,44 @@ def parse_certificate(der):
     subject = _parse_name(tbs_children[idx + 4][1])
     spki_children = read_children(tbs_children[idx + 5][1])
     spki_alg = _parse_algorithm_identifier(spki_children[0][1]) if spki_children else ""
+    # Named curve of the subject public key, for EC keys. The
+    # AlgorithmIdentifier parameters carry the curve OID (for example
+    # secp256r1); RSA and other key types carry NULL or no parameters.
+    curve_oid = ""
+    if spki_children:
+        try:
+            alg_children = read_children(spki_children[0][1])
+            if len(alg_children) >= 2 and alg_children[1][0] == TAG_OID:
+                curve_oid = decode_oid(alg_children[1][1])
+        except DerError:
+            curve_oid = ""
+    # Whether this is a CA certificate, from the basicConstraints
+    # extension (OID 2.5.29.19) in the [3] extensions block. The
+    # extension value is a SEQUENCE whose first element is a BOOLEAN
+    # cA flag when present; no flag means not a CA.
+    is_ca = False
+    try:
+        for tag, value in tbs_children[idx + 6:]:
+            if tag != 0xA3:
+                continue
+            # The [3] value holds the Extensions SEQUENCE; each child
+            # of that SEQUENCE is one Extension SEQUENCE.
+            for _t, exts_value in read_children(value):
+                for _t2, ext_value in read_children(exts_value):
+                    ext_children = read_children(ext_value)
+                    if not ext_children:
+                        continue
+                    if decode_oid(ext_children[0][1]) != BASIC_CONSTRAINTS_OID:
+                        continue
+                    # The extension value is an OCTET STRING holding
+                    # the DER SEQUENCE of the basicConstraints value.
+                    seq = read_children(ext_children[-1][1])
+                    if seq and seq[0][0] == TAG_SEQUENCE:
+                        bc_value = read_children(seq[0][1])
+                        if bc_value and bc_value[0][0] == TAG_BOOLEAN:
+                            is_ca = bc_value[0][1] == b"\xff"
+    except DerError:
+        is_ca = False
     # Validity: two times.
     not_before = not_after = ""
     try:
@@ -153,6 +191,9 @@ def parse_certificate(der):
         "public_key_algorithm_oid": spki_alg,
         "public_key_algorithm": oid_name(spki_alg),
         "public_key_algorithm_is_pq": oid_is_pq(spki_alg),
+        "public_key_curve_oid": curve_oid,
+        "public_key_curve": oid_name(curve_oid) if curve_oid else "",
+        "is_ca": is_ca,
         "issuer": issuer,
         "subject": subject,
         "not_before": not_before,

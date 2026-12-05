@@ -27,20 +27,26 @@ MLDSA65_OID_DER = bytes.fromhex("608648016503040312")
 SLHDSA128S_OID_DER = bytes.fromhex("608648016503040314")
 
 
-def _make_cert(tmpdir, keytype="rsa"):
+def _make_cert(tmpdir, keytype="rsa", ca=True):
     cert = os.path.join(tmpdir, "cert.pem")
     key = os.path.join(tmpdir, "key.pem")
     if keytype == "rsa":
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
-                        "-keyout", key, "-out", cert, "-days", "2",
-                        "-nodes", "-subj", "/CN=test.example"],
-                       check=True, capture_output=True)
+        cmd = ["openssl", "req", "-x509", "-newkey", "rsa:2048",
+               "-keyout", key, "-out", cert, "-days", "2",
+               "-nodes", "-subj", "/CN=test.example"]
+    elif keytype == "ec384":
+        cmd = ["openssl", "req", "-x509", "-newkey", "ec",
+               "-pkeyopt", "ec_paramgen_curve:P-384",
+               "-keyout", key, "-out", cert, "-days", "2",
+               "-nodes", "-subj", "/CN=test.example"]
     else:
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec",
-                        "-pkeyopt", "ec_paramgen_curve:P-256",
-                        "-keyout", key, "-out", cert, "-days", "2",
-                        "-nodes", "-subj", "/CN=test.example"],
-                       check=True, capture_output=True)
+        cmd = ["openssl", "req", "-x509", "-newkey", "ec",
+               "-pkeyopt", "ec_paramgen_curve:P-256",
+               "-keyout", key, "-out", cert, "-days", "2",
+               "-nodes", "-subj", "/CN=test.example"]
+    if not ca:
+        cmd += ["-addext", "basicConstraints=critical,CA:FALSE"]
+    subprocess.run(cmd, check=True, capture_output=True)
     der = subprocess.run(["openssl", "x509", "-in", cert, "-outform", "DER"],
                          check=True, capture_output=True).stdout
     return der, cert, key
@@ -99,6 +105,39 @@ class TestDer(unittest.TestCase):
             self.assertTrue(cert["signature_algorithm_is_pq"])
             self.assertTrue(oid_is_slh_dsa(cert["signature_algorithm_oid"]))
             self.assertEqual(cert["public_key_algorithm"], "RSA")
+
+    def test_parse_p256_ca_cert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            der, _, _ = _make_cert(tmp, "ec")
+            cert = parse_certificate(der)
+            self.assertTrue(cert["is_ca"])
+            self.assertEqual(cert["public_key_curve_oid"],
+                             "1.2.840.10045.3.1.7")
+            self.assertEqual(cert["public_key_curve"], "secp256r1")
+
+    def test_parse_p384_ca_cert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            der, _, _ = _make_cert(tmp, "ec384")
+            cert = parse_certificate(der)
+            self.assertTrue(cert["is_ca"])
+            self.assertEqual(cert["public_key_curve_oid"],
+                             "1.3.132.0.34")
+            self.assertEqual(cert["public_key_curve"], "secp384r1")
+
+    def test_parse_rsa_ca_cert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            der, _, _ = _make_cert(tmp, "rsa")
+            cert = parse_certificate(der)
+            self.assertTrue(cert["is_ca"])
+            self.assertEqual(cert["public_key_curve_oid"], "")
+            self.assertEqual(cert["public_key_curve"], "")
+
+    def test_parse_p256_leaf_cert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            der, _, _ = _make_cert(tmp, "ec", ca=False)
+            cert = parse_certificate(der)
+            self.assertFalse(cert["is_ca"])
+            self.assertEqual(cert["public_key_curve"], "secp256r1")
 
     def test_oid_is_slh_dsa(self):
         self.assertTrue(oid_is_slh_dsa("2.16.840.1.101.3.4.3.20"))

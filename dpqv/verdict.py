@@ -19,6 +19,7 @@ Definitions (these are the paper's definitions, in plain language):
 
 from .constants import (
     MLDSA_LEVELS,
+    P256_CURVE_OID,
     PQ_GROUPS,
     PQ_SIG_SCHEMES,
     STRONGEST_KEM_LEVEL,
@@ -45,6 +46,17 @@ def _cert_is_slh_dsa(cert):
         if name.startswith("SLH-DSA"):
             return True
     return False
+
+
+def _cert_is_p256_ca(cert):
+    """True if a parsed certificate is a CA certificate whose public
+    key is on the P-256 curve. Only CA keys are covered by Chrome's
+    March 2027 rule; a P-256 leaf key is not."""
+    if not cert.get("is_ca"):
+        return False
+    if cert.get("public_key_curve_oid") == P256_CURVE_OID:
+        return True
+    return cert.get("public_key_curve") == "secp256r1"
 
 
 def _below_strongest_note(observed, strongest):
@@ -126,10 +138,29 @@ def tls_verdict(result):
     if delivered_pq_kex and auth_pq:
         flags.append("post-quantum-authentication")
 
+    # Chrome March 2027 rule: from March 15, 2027, Chrome will stop
+    # trusting any certificate chain containing a CA key on P-256.
+    # The rule covers CA certificates only, not the leaf's own key.
+    p256_ca_keys = [
+        {"index": i, "subject": cert.get("subject", "")}
+        for i, cert in enumerate(certs) if _cert_is_p256_ca(cert)
+    ]
+    chrome_2027_blocked = bool(p256_ca_keys)
+    if chrome_2027_blocked:
+        flags.append("p256-ca-key")
+
     notes = list(level_notes)
     if "slh-dsa-leaf-on-classical-chain" in flags:
         notes.append("SLH-DSA is hash-based, not lattice-based, so it is "
                      "the unstructured backup if structured lattices weaken.")
+    if chrome_2027_blocked:
+        affected = ", ".join(
+            "certificate %d (%s)" % (entry["index"], entry["subject"] or "no subject")
+            for entry in p256_ca_keys)
+        notes.append("Chrome will stop trusting certificate chains "
+                     "containing a P-256 CA key from March 15, 2027. "
+                     "Replace the certificate with one from a CA that "
+                     "does not use P-256. Affected: %s." % affected)
 
     errors = [e for e in (result.get("mixed_error"),
                           result.get("pq_only_error"),
@@ -170,6 +201,8 @@ def tls_verdict(result):
     out["kem_level"] = kem_level
     out["auth_level"] = auth_level
     out["level_notes"] = level_notes
+    out["p256_ca_keys"] = p256_ca_keys
+    out["chrome_2027_blocked"] = chrome_2027_blocked
     out["notes"] = notes
     out["flags"] = flags
     out["verdict"] = verdict
@@ -236,8 +269,10 @@ def ssh_verdict(result):
 def gate_passes(tls_result, requirement):
     """CI gate: does a TLS verdict meet the requirement?
 
-    requirement: "pq-kex" (delivered post-quantum key exchange) or
-    "full-pq" (delivered post-quantum key exchange and authentication).
+    requirement: "pq-kex" (delivered post-quantum key exchange),
+    "full-pq" (delivered post-quantum key exchange and authentication),
+    or "no-p256-ca" (the certificate chain contains no P-256 CA key,
+    so Chrome will still trust it after March 15, 2027).
     Returns (passed, reason). A probe error never passes.
     """
     verdict = tls_result.get("verdict")
@@ -251,4 +286,12 @@ def gate_passes(tls_result, requirement):
         if tls_result.get("delivered_pq_kex") and tls_result.get("auth_pq"):
             return True, "delivered post-quantum key exchange and authentication"
         return False, tls_result.get("summary", "requirement not met")
+    if requirement == "no-p256-ca":
+        if tls_result.get("chrome_2027_blocked"):
+            affected = ", ".join(
+                "certificate %d (%s)" % (entry["index"], entry["subject"] or "no subject")
+                for entry in tls_result.get("p256_ca_keys") or [])
+            return False, ("certificate chain contains a P-256 CA key: %s"
+                           % affected)
+        return True, "no P-256 CA key in the certificate chain"
     raise ValueError("unknown requirement %r" % requirement)

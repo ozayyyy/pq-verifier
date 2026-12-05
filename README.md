@@ -41,7 +41,7 @@ Verdicts: `delivered-post-quantum`, `delivered-hybrid-key-exchange`,
 
 Flags: `hybrid-kex-with-classical-auth`,
 `post-quantum-leaf-on-classical-chain`, `slh-dsa-leaf-on-classical-chain`,
-`post-quantum-authentication`,
+`post-quantum-authentication`, `p256-ca-key`.
 
 The report also names the negotiated parameter level, ML-KEM-512/768/1024
 and ML-DSA-44/65/87, and says so when the level is below the strongest.
@@ -61,6 +61,18 @@ The certificate parser also recognises SLH-DSA leaves. SLH-DSA is
 hash-based, not lattice-based, so it is the unstructured backup if
 structured lattices weaken. A leaf that uses it on an otherwise
 classical chain is flagged separately from an ML-DSA leaf.
+
+Chrome March 2027 check: from March 15, 2027, Chrome will stop
+trusting any certificate chain containing a CA key on the P-256
+curve (secp256r1). The parser records whether each certificate is a
+CA certificate and the named curve of its public key, and flags a
+chain that contains a P-256 CA key as `p256-ca-key`, naming the
+affected certificates. The rule covers CA keys only: a P-256 leaf
+key on an otherwise clean chain is not flagged. The JSON output
+carries `p256_ca_keys` (chain positions and subjects) and
+`chrome_2027_blocked`, and CSV output adds the same two columns.
+The gate `--require no-p256-ca` fails when a P-256 CA key is
+present and passes otherwise.
 
 ## Install
 
@@ -82,6 +94,7 @@ python3 delivered_pq_verifier.py tls example.com
 python3 delivered_pq_verifier.py tls example.com --json
 python3 delivered_pq_verifier.py tls example.com --gate --require pq-kex
 python3 delivered_pq_verifier.py tls example.com --gate --require full-pq
+python3 delivered_pq_verifier.py tls example.com --gate --require no-p256-ca
 python3 delivered_pq_verifier.py ssh example.com
 python3 delivered_pq_verifier.py scan hosts.txt --json-out results.json --csv-out results.csv
 python3 delivered_pq_verifier.py scan hosts.txt --protocol both --gate
@@ -138,7 +151,7 @@ and it never decapsulates anything.
 python3 -m unittest discover -s tests -v
 ```
 
-39 tests, all passing (Python 3.12.3, OpenSSL 3.0.13,
+48 tests, all passing (Python 3.12.3, OpenSSL 3.0.13,
 OpenSSH 9.6p1. Go 1.27.4 is used only to
 build the test server fixture in `tests/fixtures/`).
 

@@ -65,6 +65,12 @@ SIG_NAMES = {
 }
 PQ_SIG_SCHEMES = {0x0904, 0x0905, 0x0906}
 
+# P-256 named-curve OID. From March 15, 2027, Chrome will stop trusting
+# any TLS certificate chain containing a CA key on this curve.
+P256_CURVE_OID = "1.2.840.10045.3.1.7"
+# X.509 extension OID for basicConstraints.
+BASIC_CONSTRAINTS_OID = "2.5.29.19"
+
 # --- X.509 algorithm OIDs (dotted) ---
 OID_NAMES = {
     "1.2.840.113549.1.1.1": "RSA",

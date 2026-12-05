@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dpqv.constants import kem_level_for_group, kem_level_for_kex_name
 from dpqv.tls import build_client_hello, parse_server_hello
-from dpqv.verdict import tls_verdict
+from dpqv.verdict import gate_passes, tls_verdict
 
 GROUP_NAMES = {
     0x001D: "x25519",
@@ -196,6 +196,88 @@ class TestVerdict(unittest.TestCase):
         self.assertTrue(v["leaf_slh_dsa"])
         self.assertIn("slh-dsa-leaf-on-classical-chain", v["flags"])
         self.assertIn("hash-based, not lattice-based", "; ".join(v["notes"]))
+
+    def _cert(self, subject, key="RSA", curve_oid="", curve="",
+              is_ca=False, pq=False):
+        return {
+            "signature_algorithm": "sha256WithRSAEncryption",
+            "signature_algorithm_is_pq": False,
+            "public_key_algorithm": key,
+            "public_key_algorithm_is_pq": pq,
+            "public_key_curve_oid": curve_oid,
+            "public_key_curve": curve,
+            "is_ca": is_ca,
+            "subject": subject,
+        }
+
+    def test_p256_ca_flagged(self):
+        certs = [
+            self._cert("CN=leaf.example"),
+            self._cert("CN=Intermediate P-256 CA", key="EC public key",
+                       curve_oid="1.2.840.10045.3.1.7",
+                       curve="secp256r1", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=certs))
+        self.assertIn("p256-ca-key", v["flags"])
+        self.assertTrue(v["chrome_2027_blocked"])
+        self.assertEqual(v["p256_ca_keys"],
+                         [{"index": 1, "subject": "CN=Intermediate P-256 CA"}])
+        self.assertIn("certificate 1 (CN=Intermediate P-256 CA)",
+                      "; ".join(v["notes"]))
+        self.assertIn("March 15, 2027", "; ".join(v["notes"]))
+        self.assertIn("does not use P-256", "; ".join(v["notes"]))
+
+    def test_p384_ca_not_flagged(self):
+        certs = [
+            self._cert("CN=leaf.example"),
+            self._cert("CN=Intermediate P-384 CA", key="EC public key",
+                       curve_oid="1.3.132.0.34",
+                       curve="secp384r1", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=certs))
+        self.assertNotIn("p256-ca-key", v["flags"])
+        self.assertFalse(v["chrome_2027_blocked"])
+        self.assertEqual(v["p256_ca_keys"], [])
+
+    def test_rsa_ca_not_flagged(self):
+        certs = [
+            self._cert("CN=leaf.example"),
+            self._cert("CN=Intermediate RSA CA", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=certs))
+        self.assertNotIn("p256-ca-key", v["flags"])
+        self.assertFalse(v["chrome_2027_blocked"])
+
+    def test_p256_leaf_not_flagged(self):
+        certs = [
+            self._cert("CN=leaf.example", key="EC public key",
+                       curve_oid="1.2.840.10045.3.1.7",
+                       curve="secp256r1", is_ca=False),
+            self._cert("CN=Intermediate RSA CA", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=certs))
+        self.assertNotIn("p256-ca-key", v["flags"])
+        self.assertFalse(v["chrome_2027_blocked"])
+
+    def test_gate_no_p256_ca(self):
+        flagged = [
+            self._cert("CN=leaf.example"),
+            self._cert("CN=Intermediate P-256 CA", key="EC public key",
+                       curve_oid="1.2.840.10045.3.1.7",
+                       curve="secp256r1", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=flagged))
+        passed, reason = gate_passes(v, "no-p256-ca")
+        self.assertFalse(passed)
+        self.assertIn("P-256 CA key", reason)
+        clean = [
+            self._cert("CN=leaf.example"),
+            self._cert("CN=Intermediate RSA CA", is_ca=True),
+        ]
+        v = tls_verdict(self._base(mixed=0x001D, pq_only=None, certs=clean))
+        passed, reason = gate_passes(v, "no-p256-ca")
+        self.assertTrue(passed)
+        self.assertIn("no P-256 CA key", reason)
 
     def test_slhdsa_leaf_without_chain_is_not_flagged(self):
         certs = [{

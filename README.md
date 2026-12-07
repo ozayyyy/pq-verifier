@@ -218,3 +218,17 @@ scanner that finds every cryptographic algorithm in a directory of
 code, configs, certificates and keys, RSA, ECDSA, Ed25519, ML-KEM,
 ML-DSA, SLH-DSA and hybrids, and reports what is classical, hybrid,
 post-quantum or deprecated, so a team can plan its migration.
+
+## Citation
+
+If you use this tool, please cite it:
+
+```bibtex
+@misc{Asghar_Delivered_Post-Quantum_Verifier_2026,
+  author = {Asghar, Muhammad Osama},
+  title = {Delivered Post-Quantum Verifier},
+  year = {2026},
+  doi = {10.5281/zenodo.24678351},
+  url = {https://github.com/ozayyyy/pq-verifier}
+}
+```

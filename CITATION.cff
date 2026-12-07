@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Delivered Post-Quantum Verifier"
+authors:
+  - family-names: "Asghar"
+    given-names: "Muhammad Osama"
+    orcid: "https://orcid.org/0009-0004-0713-1166"
+version: 0.3.0
+date-released: 2026-12-05
+doi: 10.5281/zenodo.24678351
+url: "https://github.com/ozayyyy/pq-verifier"
+license: MIT

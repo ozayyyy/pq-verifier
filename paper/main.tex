@@ -289,7 +289,7 @@ installation step.
 
 The prober is published as the Delivered Post-Quantum Verifier at
 \url{https://github.com/ozayyyy/pq-verifier}. It is standard-library
-Python, version 0.2.0, and runs with no installation step on Python
+Python, version 0.3.0, and runs with no installation step on Python
 3.8 and later. The repository holds the prober, its test suite, and the
 lab results. The paper source is in the
 same repository, so a reader can go from the paper to the code that
@@ -334,6 +334,18 @@ signature scheme of FIPS 205~\cite{fips205}. SLH-DSA rests on no
 lattice assumption, so a leaf that uses it on an otherwise classical
 chain is reported separately from an ML-DSA leaf: it is the
 unstructured backup if structured lattices weaken.
+
+The certificate parser also records whether each certificate in the
+chain is a CA certificate, from its basicConstraints extension, and
+the elliptic curve of its public key. Google announced that Chrome
+will stop trusting certificate chains that contain a CA key on ECDSA
+P-256 from 15 March 2027. A chain with a P-256 CA key therefore
+breaks in the most widely used browser on a known date, and the fix
+is a replacement certificate from a CA that does not use P-256. The
+prober flags such a chain as \verb|p256-ca-key|, names the affected
+certificates, and provides a gate, \verb|--require no-p256-ca|, that
+exits 1 when one is present, so a deployment pipeline can fail a
+build whose chain would stop working in March 2027.
 
 \section{Measurement}
 
@@ -482,12 +494,12 @@ external prober has.
 
 \section{Reproducibility}
 
-The tool is standard-library Python, version 0.2.0, and runs with no
+The tool is standard-library Python, version 0.3.0, and runs with no
 installation step. The lab measurement used Python 3.12.3, Go 1.27.4
 for the Go test servers, system OpenSSL 3.0.13 for the classical
 server, OpenSSL 3.5.4 built from source for one server, and the
 minimal preference-order server described above. The test suite has
-39 tests and passes in full, covering the
+48 tests, with one test skipped, covering the
 cryptographic primitives against published vectors, the parsers
 against synthetic and real certificates, the verdict rules, and live
 probes against the classical, Go, OpenSSL 3.5.4, and preference-order
